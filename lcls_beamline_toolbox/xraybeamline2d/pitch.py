@@ -150,7 +150,7 @@ class TalbotLineout:
         # get Legendre coefficients. Nothing is masked out for now.
         #W = fit_object.coeff_from_grad(grad, dx2, np.ones(np.size(grad), dtype=bool)).flatten()
         if use_gpu:
-            W = fit_object.coeff_from_grad(xp.asnumpy(grad), dx2, xp.asnumpy(zeroMask)).flatten()
+            W = fit_object.coeff_from_grad(xp.asarray(grad), dx2, xp.asarray(zeroMask)).flatten()
         else:
             W = fit_object.coeff_from_grad((grad), dx2, (zeroMask)).flatten()
 
@@ -239,7 +239,7 @@ class TalbotLineout:
 
         # get WFS parameters
         if use_gpu:
-            dg = xp.asnumpy(param['dg'])
+            dg = xp.asarray(param['dg'])
         else:
             dg = param['dg']
         fraction = param['fraction']
@@ -294,9 +294,9 @@ class TalbotLineout:
 
         # find peak widths in Fourier space
         if use_gpu:
-            h_width = xp.asnumpy(xp.sqrt(xp.sum(h_2*(fx-h_peak)**2)/xp.sum(xp.abs(h_2))))
+            h_width = xp.asarray(xp.sqrt(xp.sum(h_2*(fx-h_peak)**2)/xp.sum(xp.abs(h_2))))
 
-            h_peak = xp.asnumpy(h_peak)
+            h_peak = xp.asarray(h_peak)
         else:
             h_width = (xp.sqrt(xp.sum(h_2 * (fx - h_peak) ** 2) / xp.sum(xp.abs(h_2))))
 
@@ -652,7 +652,7 @@ class TalbotImage:
 
         # get WFS parameters
         if use_gpu:
-            dg = xp.asnumpy(param['dg'])
+            dg = xp.asarray(param['dg'])
         else:
             dg = param['dg']
         fraction = param['fraction']
@@ -681,7 +681,7 @@ class TalbotImage:
 
         # fourier transform
         fourier_plane = Util.nfft(self.image)
-        np_fourier_plane = xp.asnumpy(fourier_plane)
+        np_fourier_plane = xp.asarray(fourier_plane)
 
         # spatial frequency of grating (m^-1)
         fG = 1.0 / dg
@@ -725,8 +725,9 @@ class TalbotImage:
         tilt_angle = (angle_h+angle_v)/2*180/np.pi
 
         if np.abs(tilt_angle) > 0.05:
+        #if False:
             fourier_plane = Util.nfft(ndimage.rotate(self.image,tilt_angle,reshape=False))
-            np_fourier_plane = xp.asnumpy(fourier_plane)
+            np_fourier_plane = xp.asarray(fourier_plane)
 
         # define new masks centered on calculated peaks
         h_mask = Util.fourier_mask((fx, fy), (h_peak, 0), fG/mag/4, cosine_mask=True)
@@ -753,14 +754,14 @@ class TalbotImage:
 
         # find peak widths in Fourier space (second moments centered on centroids)
         # if use_gpu:
-        #     h_width = xp.asnumpy(xp.sqrt(xp.sum(h_thresh * (fx - h_peak) ** 2) / xp.sum(xp.abs(h_thresh))))
-        #     v_width = xp.asnumpy(xp.sqrt(xp.sum(v_thresh * (fy - v_peak) ** 2) / xp.sum(np.abs(v_thresh))))
+        #     h_width = xp.asarray(xp.sqrt(xp.sum(h_thresh * (fx - h_peak) ** 2) / xp.sum(xp.abs(h_thresh))))
+        #     v_width = xp.asarray(xp.sqrt(xp.sum(v_thresh * (fy - v_peak) ** 2) / xp.sum(np.abs(v_thresh))))
         #     # calculate average position of horizontal/vertical peaks
-        #     mid_peak = xp.asnumpy((v_peak + h_peak) / 2.)
+        #     mid_peak = xp.asarray((v_peak + h_peak) / 2.)
         #
         #     # second order coefficients
-        #     p0x = -np.pi / lambda0 / zT * dg * xp.asnumpy(h_peak)
-        #     p0y = -np.pi / lambda0 / zT * dg * xp.asnumpy(v_peak)
+        #     p0x = -np.pi / lambda0 / zT * dg * xp.asarray(h_peak)
+        #     p0y = -np.pi / lambda0 / zT * dg * xp.asarray(v_peak)
         # else:
         h_width = (np.sqrt(np.sum(h_thresh * (fx - h_peak) ** 2) / np.sum(np.abs(h_thresh))))
         v_width = (np.sqrt(np.sum(v_thresh * (fy - v_peak) ** 2) / np.sum(np.abs(v_thresh))))
@@ -859,10 +860,10 @@ class TalbotImage:
         zeroMask = zero_order > (threshold * np.max(zero_order))
 
         # unwrap phase in 2D, multiply by shear factor
-        # h_grad2 = unwrap_phase(np.angle(h_grad), seed=0) * dg / lambda0 / zT
-        # v_grad2 = unwrap_phase(np.angle(v_grad), seed=0) * dg / lambda0 / zT
-        h_grad2 = Util.unwrap_phase_gpu(xp.angle(h_grad),zeroMask) * dg / lambda0 / zT
-        v_grad2 = Util.unwrap_phase_gpu(xp.angle(v_grad),zeroMask) * dg / lambda0 / zT
+        h_grad2 = unwrap_phase(np.angle(h_grad)) * dg / lambda0 / zT
+        v_grad2 = unwrap_phase(np.angle(v_grad)) * dg / lambda0 / zT
+        #h_grad2 = Util.unwrap_phase_gpu(xp.angle(h_grad),zeroMask) * dg / lambda0 / zT
+        #v_grad2 = Util.unwrap_phase_gpu(xp.angle(v_grad),zeroMask) * dg / lambda0 / zT
 
         # store mean of gradient
         h_mean = xp.mean(h_grad2[zeroMask])
@@ -876,7 +877,7 @@ class TalbotImage:
         if np.sum(zeroMask) > 0:
             # fit Legendre coefficients by projecting gradients onto orthonormal basis
             if use_gpu:
-                legendre_coeff = fit_object.coeff_from_grad(xp.asnumpy(h_grad2), xp.asnumpy(v_grad2), dx2, xp.asnumpy(zeroMask)).flatten()
+                legendre_coeff = fit_object.coeff_from_grad(xp.asarray(h_grad2), xp.asarray(v_grad2), dx2, xp.asarray(zeroMask)).flatten()
             else:
                 legendre_coeff = fit_object.coeff_from_grad((h_grad2), (v_grad2), dx2,
                                                             (zeroMask)).flatten()
@@ -897,7 +898,7 @@ class TalbotImage:
         #plt.imshow(wave)
         #plt.figure()
         #if use_gpu:
-        #    plt.imshow(xp.asnumpy(wave2))
+        #    plt.imshow(xp.asarray(wave2))
         #else:
         #    plt.imshow(wave2)
 

@@ -29,7 +29,8 @@ import json
 from time import sleep
 from .pitch import TalbotLineout, TalbotImage
 import scipy.interpolate as interpolation
-from cupyx.scipy.interpolate import RegularGridInterpolator
+#from cupyx.scipy.interpolate import RegularGridInterpolator
+from scipy.interpolate import RegularGridInterpolator
 
 import scipy.optimize as optimize
 import scipy.spatial.transform as transform
