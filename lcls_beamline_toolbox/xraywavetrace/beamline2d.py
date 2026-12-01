@@ -9,7 +9,7 @@ Currently implements the following classes:
 Beamline: stores list of optics devices, and interfaces with Beam to propagate through beamline sections.
 """
 
-from .optics import Drift, Mono, Mirror
+from .optics import Drift, Mono, Mirror, GateValve
 from . import optics
 # import matplotlib.pyplot as plt
 import copy
@@ -48,6 +48,7 @@ class Beamline:
         self.ordered = ordered
         self.x_offset = x_offset
         self.y_offset = y_offset
+        self.valve_list = []
 
         if RTD_filename is not None:
             self.device_list = self.read_RTD_file(RTD_filename, photon_source)
@@ -67,6 +68,8 @@ class Beamline:
         # set devices to attributes of self
         for device in self.device_list:
             setattr(self, device.name, device)
+        for valve in self.valve_list:
+            setattr(self, valve.name, valve)
 
     def add_drifts(self):
         """
@@ -80,6 +83,7 @@ class Beamline:
 
         # initialize drift list
         drift_list = []
+        valve_list = []
 
         dummy_device = optics.PPM('dummy', z=self.device_list[0].z - 1, N=32)
 
@@ -111,9 +115,17 @@ class Beamline:
         i = 0
         # initialize previous device
         prev_device = None
+
         for device in self.device_list:
             # don't need any drifts upstream of first device
-            if i > 0:
+            if issubclass(type(device), GateValve):
+                valve_list.append(device)
+                self.valve_list.append(device)
+                # self.device_list.remove(device)
+                # self.full_list.remove(device)
+                # print(f'{device.name} removed')
+                continue
+            elif i > 0:
 
                 # z difference between devices
                 dz = device.z - prev_device.z
@@ -131,8 +143,13 @@ class Beamline:
                 name = 'drift%d' % i
                 if isinstance(prev_device, Mono):
                     prev_device = prev_device.grating
-                drift_list.append(Drift(name, upstream_component=prev_device,
-                                        downstream_component=device))
+                print(device.name)
+                new_drift = Drift(name, upstream_component=prev_device,
+                                        downstream_component=device)
+                new_drift.add_gate_valves(valve_list)
+                valve_list = []
+
+                drift_list.append(new_drift)
 
             # update global orientation
             if issubclass(type(device), Mirror):
@@ -219,6 +236,11 @@ class Beamline:
             i += 1
 
         self.full_list.insert(0, dummy_device)
+
+        # remove gate valves
+        for valve in self.valve_list:
+            self.full_list.remove(valve)
+            # self.device_list.remove(valve)
 
         if not self.ordered:
             # add drifts to full_list

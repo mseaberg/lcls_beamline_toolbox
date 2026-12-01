@@ -6248,72 +6248,10 @@ class Drift:
         self.xhat = None
         self.yhat = None
         self.zhat = None
+        self.gate_valves = []
 
-    # def propagate(self, beam):
-    #     """
-    #     Method to propagate through a Drift section
-    #     :param beam: Beam
-    #         Beam object to propagate through the drift section. Beam is modified.
-    #     :return: None
-    #     """
-    #     # propagate the beam along the full length of the Drift.
-    #
-    #     # can put re-calculation of distance here
-    #     # get beam k
-    #     k = beam.get_k()
-    #     print('global_x %.2f' % beam.global_x)
-    #     print('global_y %.2f' % beam.global_y)
-    #
-    #     if issubclass(type(self.downstream_component), Mirror):
-    #         # beam global coordinates are currently on surface of upstream component
-    #         # get global alpha for mirror
-    #         alpha = self.downstream_component.global_alpha
-    #         z_m = self.downstream_component.z
-    #         x_m = self.downstream_component.global_x
-    #         y_m = self.downstream_component.global_y
-    #         # find z location where two lines intersect
-    #         if self.downstream_component.orientation == 0:
-    #             z_intersect = ((-k[0]/k[2]*beam.global_z + beam.global_x + np.tan(alpha)*z_m - x_m)/
-    #                            (np.tan(alpha) - k[0]/k[2]))
-    #
-    #         elif self.downstream_component.orientation == 1:
-    #             z_intersect = ((-k[1]/k[2]*beam.global_z + beam.global_y + np.tan(alpha)*z_m - y_m)/
-    #                            (np.tan(alpha) - k[1]/k[2]))
-    #
-    #         elif self.downstream_component.orientation == 2:
-    #             z_intersect = ((-k[0] / k[2] * beam.global_z + beam.global_x + np.tan(alpha) * z_m - x_m) /
-    #                            (np.tan(alpha) - k[0] / k[2]))
-    #
-    #         else:
-    #             z_intersect = ((-k[1] / k[2] * beam.global_z + beam.global_y + np.tan(alpha) * z_m - y_m) /
-    #                            (np.tan(alpha) - k[1] / k[2]))
-    #
-    #     else:
-    #         z_m = self.downstream_component.z
-    #         x_m = self.downstream_component.global_x
-    #         y_m = self.downstream_component.global_y
-    #         # elev = self.downstream_component.elevation
-    #         azim = self.downstream_component.azimuth
-    #         z_intersect = (((x_m - beam.global_x) * np.tan(azim) * k[2] + z_m * k[2] + k[0] * beam.global_z * np.tan(
-    #             azim)) / \
-    #                        (np.tan(azim) * k[0] + k[2]))
-    #
-    #     x_intersect = k[0] / k[2] * (z_intersect - beam.global_z) + beam.global_x
-    #     print('x intersect: %.4e' % x_intersect)
-    #     print('component x: %.4e' % self.downstream_component.global_x)
-    #     y_intersect = k[1] / k[2] * (z_intersect - beam.global_z) + beam.global_y
-    #     print('y intersect: %.4e' % y_intersect)
-    #     print('component y: %.4e' % self.downstream_component.global_y)
-    #     dx = x_intersect - beam.global_x
-    #     dy = y_intersect - beam.global_y
-    #     dz = z_intersect - beam.global_z
-    #     # re-calculate propagation distance
-    #     old_z = np.copy(self.dz)
-    #
-    #     self.dz = np.sqrt(dx**2 + dy**2 + dz**2)
-    #     print('delta z: %.2f' % ((self.dz - old_z)*1e6))
-    #
-    #     beam.beam_prop(self.dz)
+    def add_gate_valves(self, gate_valves):
+        self.gate_valves.extend(gate_valves)
 
     def get_pos(self):
         pos_vec = np.zeros((3))
@@ -6336,6 +6274,13 @@ class Drift:
         :return: None
         """
         # propagate the beam along the full length of the Drift.
+
+        # check gate valves and return early if any are inserted
+        for valve in self.gate_valves:
+            print(valve.name)
+            if valve.inserted:
+                print('valve inserted')
+                return []
 
         # can put re-calculation of distance here
         # get beam k
@@ -6380,25 +6325,6 @@ class Drift:
                 y_m = mirror_center[1]
                 z_m = mirror_center[2]
 
-                # find z location where two lines intersect
-                # if self.downstream_component.orientation == 0:
-                #     # z_intersect = ((-k[0]/k[2]*beam.global_z + beam.global_x + np.tan(alpha)*z_m - x_m)/
-                #     #                (np.tan(alpha) - k[0]/k[2]))
-                #
-                #
-                # elif self.downstream_component.orientation == 1:
-                #     z_intersect = ((-k[1]/k[2]*beam.global_z + beam.global_y + np.tan(alpha)*z_m - y_m)/
-                #                    (np.tan(alpha) - k[1]/k[2]))
-                #
-                # elif self.downstream_component.orientation == 2:
-                #
-                #     z_intersect = ((-k[0] / k[2] * beam.global_z + beam.global_x + np.tan(alpha) * z_m - x_m) /
-                #                    (np.tan(alpha) - k[0] / k[2]))
-                #
-                # else:
-                #
-                #     z_intersect = ((-k[1] / k[2] * beam.global_z + beam.global_y + np.tan(alpha) * z_m - y_m) /
-                #                    (np.tan(alpha) - k[1] / k[2]))
                 z_intersect = ((nx*kx*beam.global_z - nx*kz*(beam.global_x-x_m) +
                                ny*ky*beam.global_z-ny*kz*(beam.global_y-y_m) + nz*kz*z_m)/
                                (nx*kx+ny*ky+nz*kz))
@@ -6466,11 +6392,37 @@ class Drift:
             if not self.suppress:
                 print('delta z: %.2f' % ((self.dz - old_z)*1e6))
 
-            # beam.global_x = x_intersect
-            # beam.global_y = y_intersect
-            # beam.global_z =
-
             beam.beam_prop(self.dz)
+            print(len(beam_list))
+        return beam_list
+
+class GateValve:
+    """
+    Class to represent a gate valve (blocks beam)
+    """
+    def __init__(self, name, z=0):
+        self.name = name
+        self.z = z
+        self._inserted = False
+        self.global_x = 0
+        self.global_y = 0
+        self.xhat = None
+        self.yhat = None
+        self.zhat = None
+
+    @property
+    def inserted(self):
+
+        return self._inserted
+
+    def insert(self):
+        self._inserted = True
+
+    def remove(self):
+        self._inserted = False
+
+    def propagate(self, beam_list):
+
         return beam_list
 
 
