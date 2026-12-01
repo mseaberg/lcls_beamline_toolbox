@@ -6279,9 +6279,9 @@ class Drift:
 
         # check gate valves and return early if any are inserted
         for valve in self.gate_valves:
-            print(valve.name)
+            # print(valve.name)
             if valve.inserted:
-                print('valve inserted')
+                # print('valve inserted')
                 return []
 
         # can put re-calculation of distance here
@@ -6395,7 +6395,7 @@ class Drift:
                 print('delta z: %.2f' % ((self.dz - old_z)*1e6))
 
             beam.beam_prop(self.dz)
-            print(len(beam_list))
+            # print(len(beam_list))
         return beam_list
 
 class GateValve:

@@ -178,7 +178,7 @@ class MFX:
 
         device_list = fee_devices + txi_devices + xrt_devices + mfx_devices
 
-        mfx_beamline = beamline.Beamline(device_list=device_list,ordered=False,suppress=False)
+        mfx_beamline = beamline.Beamline(device_list=device_list,ordered=False,suppress=True)
 
         return mfx_beamline
 
