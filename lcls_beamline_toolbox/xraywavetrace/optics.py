@@ -41,8 +41,9 @@ import pickle
 from ..polyprojection.legendre import LegendreFit2D
 from lcls_beamline_toolbox.xrayinteraction import interaction
 from lcls_beamline_toolbox.utility.util import Util
-from scipy.interpolate import interp2d, RectBivariateSpline
+from scipy.interpolate import RectBivariateSpline
 from . import motion
+from scipy.interpolate import RegularGridInterpolator as RGI
 import xraydb
 try:
     from epics import PV
@@ -4533,8 +4534,9 @@ class CurvedMirror(Mirror):
                 ys = np.linspace(-Ns / 2, Ns / 2 - 1, Ns) * max_ys / (Ns / 2 - 1)
 
                 # 2D interpolation onto beam coordinates
-                f = interpolation.interp2d(zs, ys, self.shapeError, fill_value=0)
-                shapeError2 = f(zi_1d - self.dx / np.tan(self.total_alpha), yi_1d - self.dy)
+                # f = interpolation.interp2d(zs, ys, self.shapeError, fill_value=0)
+                f = RGI((zs,ys),self.shapeError.T,method='linear',bounds_error=False, fill_value=0)
+                shapeError2 = f((zi_1d - self.dx / np.tan(self.total_alpha), yi_1d - self.dy))
 
         # figure out aperturing due to mirror's finite size
         z_mask = (np.abs(zi - self.dx / np.tan(self.total_alpha)) < self.length / 2).astype(float)
@@ -5583,415 +5585,415 @@ class Grating(Mirror):
             print(np.shape(beam.x))
             print(np.shape(beam.y))
 
-    def diffract(self, beam):
-        """
-        Method to calculate diffraction from a grating, including VLS parameters.
-        :param beam: Beam
-            Beam object to diffract from grating. Modified by this function.
-        :return: None
-        """
-
-        total_alpha = self.alpha + self.delta
-
-        # initialize some arrays
-        shapeError2 = np.zeros_like(beam.x)
-        k_ix = 0
-        k_iy = 0
-        k_iz = 0
-        alphaBeam = np.zeros_like(beam.x)
-        zi = np.zeros_like(beam.x)
-        yi = np.zeros_like(beam.x)
-        zi_1d = np.zeros(0)
-        yi_1d = np.zeros(0)
-        cz = 0
-        cy = 0
-
-        beamz = 0
-
-        if self.orientation == 0:
-            k_ix = -np.sin(self.alpha - beam.ax)
-            k_iy = np.sin(beam.ay)
-            k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
-
-            # coordinate mapping for interpolation
-            zi = beam.x / np.sin(total_alpha)
-            zi_1d = zi[0, :]
-            yi = beam.y
-            yi_1d = yi[:, 0]
-
-            cz = beam.cx / np.sin(total_alpha)
-            cy = beam.cy
-
-            # beam radius across grating (grating can be long enough that the additional correction is needed
-            zEff = beam.zx + (zi_1d - cz) * np.cos(total_alpha)
-            alphaBeam = -beam.ax - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
-
-            beamz = beam.zx
-
-        elif self.orientation == 1:
-            k_ix = -np.sin(self.alpha - beam.ay)
-            k_iy = -np.sin(beam.ax)
-            k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
-
-            # coordinate mapping for interpolation
-            zi = beam.y / np.sin(self.alpha + self.delta)
-            zi_1d = zi[:, 0]
-            yi = -beam.x
-            yi_1d = yi[0, :]
-
-            cz = beam.cy / np.sin(total_alpha)
-            cy = -beam.cx
-
-            # beam radius across grating (grating can be long enough that the additional correction is needed
-            zEff = beam.zy + (zi_1d-cz)*np.cos(total_alpha)
-            alphaBeam = -beam.ay - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
-
-            beamz = beam.zy
-
-        elif self.orientation == 2:
-            k_ix = -np.sin(self.alpha + beam.ax)
-            k_iy = -np.sin(beam.ay)
-            k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
-
-            # coordinate mapping for interpolation
-            zi = -beam.x / np.sin(self.alpha + self.delta)
-            zi_1d = zi[0, :]
-            yi = -beam.y
-            yi_1d = yi[:, 0]
-
-            cz = -beam.cx / np.sin(total_alpha)
-            cy = -beam.cy
-
-            # beam radius across grating (grating can be long enough that the additional correction is needed
-            zEff = beam.zx + (zi_1d - cz) * np.cos(total_alpha)
-            alphaBeam = beam.ax - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
-
-            beamz = beam.zx
-
-        elif self.orientation == 3:
-            k_ix = -np.sin(self.alpha + beam.ay)
-            k_iy = beam.ax
-            k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
-
-            # coordinate mapping for interpolation
-            zi = -beam.y / np.sin(self.alpha + self.delta)
-            zi_1d = zi[:, 0]
-            yi = beam.x
-            yi_1d = yi[0, :]
-
-            cz = -beam.cy / np.sin(total_alpha)
-            cy = beam.cx
-
-            # beam radius across grating (grating can be long enough that the additional correction is needed
-            zEff = beam.zy + (zi_1d - cz) * np.cos(total_alpha)
-
-            alphaBeam = beam.ay - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
-
-            beamz = beam.zy
-
-        k_i = np.array([k_ix, k_iy, k_iz])
-        delta_k, k_f = self.rotation_grating(k_i, beam.lambda0)
-
-        # beta at beam center
-        beta1 = np.arccos(k_f[2])
-
-        # mirror shape error interpolation onto beam coordinates (if applicable)
-        if self.shapeError is not None:
-            # get shape of shape error input
-            mirror_shape = np.shape(self.shapeError)
-
-            # assume this is the central line shaper error along the long axis if only 1D
-            if np.size(mirror_shape) == 1:
-                # assume this is the central line and it's the same across the mirror width
-                Ms = mirror_shape[0]
-                # mirror coordinates (beam coordinates)
-                max_zs = self.length / 2
-                # mirror coordinates
-                zs = np.linspace(-Ms / 2, Ms / 2 - 1, Ms) * max_zs / (Ms / 2 - 1)
-                # 1D interpolation onto beam coordinates
-                central_line = np.interp(zi_1d - self.dx / np.tan(total_alpha), zs, self.shapeError)
-                # tile onto mirror short axis direction
-                shapeError2 = np.tile(central_line, (np.size(yi_1d), 1))*1e-9
-            # if 2D, assume index 0 corresponds to short axis, index 1 to long axis
-            else:
-                # shape error array shape
-                Ns = mirror_shape[0]
-                Ms = mirror_shape[1]
-                # mirror coordinates
-                max_xs = self.length / 2
-                # mirror coordinates
-                zs = np.linspace(-Ms / 2, Ms / 2 - 1, Ms) * max_xs / (Ms / 2 - 1)
-                max_ys = self.width / 2
-                ys = np.linspace(-Ns / 2, Ns / 2 - 1, Ns) * max_ys / (Ns / 2 - 1)
-
-                # 2D interpolation onto beam coordinates
-                f = interpolation.interp2d(zs, ys, self.shapeError, fill_value=0)
-                shapeError2 = f(zi_1d - self.dx / np.tan(total_alpha), yi_1d - self.dy)*1e-9
-
-            if self.orientation == 1:
-                shapeError2 = np.swapaxes(shapeError2, 0, 1)
-
-            elif self.orientation == 3:
-                shapeError2 = np.swapaxes(shapeError2, 0, 1)
-
-
-        # project beam angle onto grating axis
-        # Also take into account grating shift in dx (+dx corresponds to dz = -dx/alpha)
-
-        # grating coordinates (along z-axis)
-        z_g = np.linspace(-self.length / 2, self.length / 2, 1024)
-
-        # deviation from average angle of incidence at each point along the grating
-        # alphaBeamG = Util.interp_flip(z_g, zi_1d - self.dx / np.tan(total_alpha), alphaBeam)
-
-        # account for all contributions to alpha
-        alpha_total = self.alpha + self.delta + alphaBeam
-
-        z_g = zi_1d - self.dx / np.tan(total_alpha)
-
-        # calculate diffraction angle at every point on the grating
-        beta = np.arccos(np.cos(alpha_total) - beam.lambda0 * (self.n0 + self.n1 * z_g + self.n2 * z_g ** 2))
-
-        # calculate new source position
-        # self.f = beamz*(self.beta0/self.alpha)**2
-
-        # figure out distance to focus
-        D1 = self.n1 / self.n0**2
-        D0 = 1 / self.n0
-        grating_focal_length = 1 / (self.lambda0 * D1 / D0 ** 2 / np.sin(self.beta0) ** 2)
-        object_distance = beamz*(np.sin(self.beta0)/np.sin(self.alpha))**2
-        f2 = 1 / (1 / grating_focal_length - 1 / object_distance)
-        self.f = f2
-        if not self.suppress:
-            print('Calculated distance to focus: %.6f' % f2)
-
-        # calculate desired slope at each point of the grating
-        x1 = self.f * np.sin(self.beta0 - self.delta) - self.dx
-        z1 = self.f * np.cos(self.beta0 - self.delta)
-
-        # take into account angular grating change, and dx
-        x0 = 0.0
-
-        # calculate ideal slope to focus at f in the direction beta0
-        m = (x1 - x0) / (z1 - z_g)
-
-        # calculate slope error
-        slope_error = -np.tan(beta - np.arctan(m))
-        # slope_error = -np.tan(beta - self.beta0)
-
-        # plt.figure()
-        # plt.plot(z_g, slope_error)
-
-        # calculate phase contribution by integrating slope error. This is kind of equivalent to a height error but
-        # we don't need to double-count it.
-        # (do this with a polynomial fit up to 3rd order for now)
-        # put center of z_g at zero
-        # limit this to size of grating
-        mask = np.abs(z_g) <= self.length/2
-        p = np.polyfit(z_g[mask], slope_error[mask], 3)
-
-        # integrate slope error (eventually move integration to after change of coordinates)
-        p_int = np.polyint(p)
-
-        # --- high order coefficients
-        # change coordinate systems to new beam coordinates
-        # scaling between grating z-axis and new beam coordinates
-        scale = np.sin(self.beta0 - self.delta)
-        p_scaled = Util.poly_change_coords(p_int, scale) * np.sin(self.beta0 - self.delta)
-
-        # offset from center (along mirror z-axis)
-        offset = cz - self.dx / np.tan(total_alpha)
-
-        # scale the offset
-        offset_scaled = offset * scale
-
-        p_centered = Util.recenter_coeff(p_scaled, offset_scaled)
-
-        # high order phase
-        high_order = (2 * np.pi / beam.lambda0 * Util.polyval_high_order(p_centered, (zi-cz)*np.sin(self.beta0)))
-
-        # offset from center (along mirror z-axis)
-        offset = cz - self.dx / np.tan(total_alpha)
-
-        # change coordinate systems to get back into beam coordinates
-        # p_scaled = Util.poly_change_coords(p_int, scale) * np.sin(self.beta0 - self.delta)
-        #
-        # # scale the offset
-        # offset_scaled = offset * scale
-
-        # account for decentering
-        p_recentered = Util.recenter_coeff(p_int, offset)
-
-        # high order phase. Multiplied by sin(beta) because integration should actually happen in beam coordinates.
-        # high_order = (2 * np.pi / beam.lambda0 * Util.polyval_high_order(p_recentered, zi - cz))
-
-        # --- low order coefficients
-        # change coordinate systems to get proper low-order coefficients. Multiplied by sin(beta) because integration
-        # should actually happen in beam coordinates.
-        p_scaled = Util.poly_change_coords(p_int, scale) * np.sin(self.beta0 - self.delta)
-
-        # Add 2nd order phase to p_scaled
-        p_scaled[-3] += -1 / (2 * self.f)
-
-        # scale the offset
-        offset_scaled = offset * scale
-
-        # account for any decentering
-        p_centered = Util.recenter_coeff(p_scaled, offset_scaled)
-
-        # 2nd order phase (factoring out pi/lambda)
-        p2nd = 2 * p_centered[-3]
-        # print('z: %.2f' % (1/p2nd))
-
-        # 1st order phase (factoring out 2 pi/lambda)
-        # (only add any 1st order phase due to de-centering since the rest is already accounted for in delta_k).
-        p1st = p_centered[-2] - p_scaled[-2]
-        # print(p1st)
-
-        # figure out aperturing due to mirror's finite size
-        z_mask = (np.abs(zi - self.dx / np.tan(total_alpha)) < self.length / 2).astype(float)
-        y_mask = (np.abs(yi - self.dy) < self.width / 2).astype(float)
-
-        # 2D mirror aperture (1's and 0's)
-        mirror = z_mask * y_mask
-
-        # add shape error contribution to phase error
-        high_order += (-4*np.pi/beam.lambda0/np.sin(total_alpha) *
-                       np.sin((total_alpha+self.beta0-self.delta)/2)**2 * shapeError2)
-
-        # multiply beam by aperture and phase
-        beam.wave *= mirror * np.exp(1j * high_order)
-
-        # handle beam re-pointing depending on the orientation
-        if self.orientation == 0:
-            # take into account coordinate rescaling
-            beam.x -= beam.cx
-            beam.rescale_x(np.sin(self.beta0) / np.sin(self.alpha))
-            beam.cx *= np.sin(self.beta0) / np.sin(self.alpha)
-            beam.x += beam.cx
-
-            # add quadratic phase
-            # beam.zx = 1 / (1 / beam.zx + p2nd)
-            # beam.zx = 1 / p2nd
-            new_zx = 1 / p2nd
-            beam.change_z(new_zx=new_zx)
-
-            # take into account mirror reflection causing beam to invert
-            beam.x *= -1
-
-            # adjust beam direction relative to properly aligned axis
-            beam.rotate_nominal(delta_azimuth=self.alpha + self.beta0)
-            delta_ax = -beam.ax + np.arcsin(delta_k[0] / np.cos(self.beta0)) + p1st
-            # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
-            delta_ay = np.arcsin(delta_k[1])
-            beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
-
-            # adjust beam direction relative to properly aligned axis
-            # beam.ax = np.arcsin(delta_k[0] / np.cos(self.alpha)) + p1st
-            # beam.ay += np.arcsin(delta_k[1])
-
-            # adjust beam position due to mirror de-centering
-            delta_cx = 2 * self.dx * np.cos(self.alpha)
-            beam.cx = -beam.cx + delta_cx
-            beam.x = beam.x + delta_cx
-
-        elif self.orientation == 1:
-            # take into account coordinate rescaling
-            beam.y -= beam.cy
-            beam.rescale_y(np.sin(self.beta0) / np.sin(self.alpha))
-            beam.cy *= np.sin(self.beta0) / np.sin(self.alpha)
-            beam.y += beam.cy
-
-            # add quadratic phase
-            # beam.zy = 1 / (1 / beam.zy + p2nd)
-            # beam.zy = 1 / p2nd
-            new_zy = 1 / p2nd
-            beam.change_z(new_zy=new_zy)
-
-            # take into account mirror reflection causing beam to invert
-            beam.y *= -1
-
-            # adjust beam direction relative to properly aligned axis
-            beam.rotate_nominal(delta_elevation=self.alpha + self.beta0)
-            delta_ay = -beam.ay + np.arcsin(delta_k[0] / np.cos(self.beta0)) + p1st
-            # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
-            delta_ax = -np.arcsin(delta_k[1])
-            beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
-
-            # adjust beam direction relative to properly aligned axis
-            # beam.ax += -np.arcsin(delta_k[1])
-            # beam.ay = np.arcsin(delta_k[0] / np.cos(self.alpha)) + p1st
-
-            # adjust beam position due to mirror de-centering
-            delta_cy = 2 * self.dx * np.cos(self.alpha)
-            beam.cy = -beam.cy + delta_cy
-            beam.y = beam.y + delta_cy
-
-        elif self.orientation == 2:
-            # take into account coordinate rescaling
-            beam.x -= beam.cx
-            beam.rescale_x(np.sin(self.beta0) / np.sin(self.alpha))
-            beam.cx *= np.sin(self.beta0) / np.sin(self.alpha)
-            beam.x += beam.cx
-
-            # add quadratic phase
-            # beam.zx = 1 / (1 / beam.zx + p2nd)
-            # beam.zx = 1 / p2nd
-            new_zx = 1 / p2nd
-            beam.change_z(new_zx=new_zx)
-
-            # take into account mirror reflection causing beam to invert
-            beam.x *= -1
-
-            # adjust beam direction relative to properly aligned axis
-            beam.rotate_nominal(delta_azimuth=-self.alpha - self.beta0)
-            delta_ax = -beam.ax - np.arcsin(delta_k[0] / np.cos(self.beta0)) - p1st
-            # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
-            delta_ay = np.arcsin(delta_k[1])
-            beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
-
-            # adjust beam direction relative to properly aligned axis
-            # beam.ax = - np.arcsin(delta_k[0] / np.cos(self.alpha)) - p1st
-            # beam.ay += -np.arcsin(delta_k[1])
-
-            # adjust beam position due to mirror de-centering
-            delta_cx = -2 * self.dx * np.cos(self.alpha)
-            beam.cx = -beam.cx + delta_cx
-            beam.x = beam.x + delta_cx
-
-        elif self.orientation == 3:
-            # take into account coordinate rescaling
-            beam.y -= beam.cy
-            beam.rescale_y(np.sin(self.beta0) / np.sin(self.alpha))
-            beam.cy *= np.sin(self.beta0) / np.sin(self.alpha)
-            beam.y += beam.cy
-
-            # add quadratic phase
-            # beam.zy = 1 / (1 / beam.zy + p2nd)
-            # beam.zy = 1 / p2nd
-            new_zy = 1 / p2nd
-            beam.change_z(new_zy=new_zy)
-
-            # take into account mirror reflection causing beam to invert
-            beam.y *= -1
-
-            # adjust beam direction relative to properly aligned axis
-            beam.rotate_nominal(delta_elevation=-self.alpha - self.beta0)
-            delta_ay = -beam.ay - np.arcsin(delta_k[0] / np.cos(self.beta0)) - p1st
-            # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
-            delta_ax = np.arcsin(delta_k[1])
-            beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
-
-            # adjust beam direction relative to properly aligned axis
-            beam.ax += np.arcsin(delta_k[1])
-            beam.ay = - np.arcsin(delta_k[0] / np.cos(self.alpha)) - p1st
-
-            # adjust beam position due to mirror de-centering
-            delta_cy = -2 * self.dx * np.cos(self.alpha)
-            beam.cy = -beam.cy + delta_cy
-            beam.y = beam.y + delta_cy
-
-        return
+    # def diffract(self, beam):
+    #     """
+    #     Method to calculate diffraction from a grating, including VLS parameters.
+    #     :param beam: Beam
+    #         Beam object to diffract from grating. Modified by this function.
+    #     :return: None
+    #     """
+    #
+    #     total_alpha = self.alpha + self.delta
+    #
+    #     # initialize some arrays
+    #     shapeError2 = np.zeros_like(beam.x)
+    #     k_ix = 0
+    #     k_iy = 0
+    #     k_iz = 0
+    #     alphaBeam = np.zeros_like(beam.x)
+    #     zi = np.zeros_like(beam.x)
+    #     yi = np.zeros_like(beam.x)
+    #     zi_1d = np.zeros(0)
+    #     yi_1d = np.zeros(0)
+    #     cz = 0
+    #     cy = 0
+    #
+    #     beamz = 0
+    #
+    #     if self.orientation == 0:
+    #         k_ix = -np.sin(self.alpha - beam.ax)
+    #         k_iy = np.sin(beam.ay)
+    #         k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
+    #
+    #         # coordinate mapping for interpolation
+    #         zi = beam.x / np.sin(total_alpha)
+    #         zi_1d = zi[0, :]
+    #         yi = beam.y
+    #         yi_1d = yi[:, 0]
+    #
+    #         cz = beam.cx / np.sin(total_alpha)
+    #         cy = beam.cy
+    #
+    #         # beam radius across grating (grating can be long enough that the additional correction is needed
+    #         zEff = beam.zx + (zi_1d - cz) * np.cos(total_alpha)
+    #         alphaBeam = -beam.ax - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
+    #
+    #         beamz = beam.zx
+    #
+    #     elif self.orientation == 1:
+    #         k_ix = -np.sin(self.alpha - beam.ay)
+    #         k_iy = -np.sin(beam.ax)
+    #         k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
+    #
+    #         # coordinate mapping for interpolation
+    #         zi = beam.y / np.sin(self.alpha + self.delta)
+    #         zi_1d = zi[:, 0]
+    #         yi = -beam.x
+    #         yi_1d = yi[0, :]
+    #
+    #         cz = beam.cy / np.sin(total_alpha)
+    #         cy = -beam.cx
+    #
+    #         # beam radius across grating (grating can be long enough that the additional correction is needed
+    #         zEff = beam.zy + (zi_1d-cz)*np.cos(total_alpha)
+    #         alphaBeam = -beam.ay - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
+    #
+    #         beamz = beam.zy
+    #
+    #     elif self.orientation == 2:
+    #         k_ix = -np.sin(self.alpha + beam.ax)
+    #         k_iy = -np.sin(beam.ay)
+    #         k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
+    #
+    #         # coordinate mapping for interpolation
+    #         zi = -beam.x / np.sin(self.alpha + self.delta)
+    #         zi_1d = zi[0, :]
+    #         yi = -beam.y
+    #         yi_1d = yi[:, 0]
+    #
+    #         cz = -beam.cx / np.sin(total_alpha)
+    #         cy = -beam.cy
+    #
+    #         # beam radius across grating (grating can be long enough that the additional correction is needed
+    #         zEff = beam.zx + (zi_1d - cz) * np.cos(total_alpha)
+    #         alphaBeam = beam.ax - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
+    #
+    #         beamz = beam.zx
+    #
+    #     elif self.orientation == 3:
+    #         k_ix = -np.sin(self.alpha + beam.ay)
+    #         k_iy = beam.ax
+    #         k_iz = np.sqrt(1 - k_ix ** 2 - k_iy ** 2)
+    #
+    #         # coordinate mapping for interpolation
+    #         zi = -beam.y / np.sin(self.alpha + self.delta)
+    #         zi_1d = zi[:, 0]
+    #         yi = beam.x
+    #         yi_1d = yi[0, :]
+    #
+    #         cz = -beam.cy / np.sin(total_alpha)
+    #         cy = beam.cx
+    #
+    #         # beam radius across grating (grating can be long enough that the additional correction is needed
+    #         zEff = beam.zy + (zi_1d - cz) * np.cos(total_alpha)
+    #
+    #         alphaBeam = beam.ay - np.arctan((zi_1d - cz) * np.sin(total_alpha) / zEff)
+    #
+    #         beamz = beam.zy
+    #
+    #     k_i = np.array([k_ix, k_iy, k_iz])
+    #     delta_k, k_f = self.rotation_grating(k_i, beam.lambda0)
+    #
+    #     # beta at beam center
+    #     beta1 = np.arccos(k_f[2])
+    #
+    #     # mirror shape error interpolation onto beam coordinates (if applicable)
+    #     if self.shapeError is not None:
+    #         # get shape of shape error input
+    #         mirror_shape = np.shape(self.shapeError)
+    #
+    #         # assume this is the central line shaper error along the long axis if only 1D
+    #         if np.size(mirror_shape) == 1:
+    #             # assume this is the central line and it's the same across the mirror width
+    #             Ms = mirror_shape[0]
+    #             # mirror coordinates (beam coordinates)
+    #             max_zs = self.length / 2
+    #             # mirror coordinates
+    #             zs = np.linspace(-Ms / 2, Ms / 2 - 1, Ms) * max_zs / (Ms / 2 - 1)
+    #             # 1D interpolation onto beam coordinates
+    #             central_line = np.interp(zi_1d - self.dx / np.tan(total_alpha), zs, self.shapeError)
+    #             # tile onto mirror short axis direction
+    #             shapeError2 = np.tile(central_line, (np.size(yi_1d), 1))*1e-9
+    #         # if 2D, assume index 0 corresponds to short axis, index 1 to long axis
+    #         else:
+    #             # shape error array shape
+    #             Ns = mirror_shape[0]
+    #             Ms = mirror_shape[1]
+    #             # mirror coordinates
+    #             max_xs = self.length / 2
+    #             # mirror coordinates
+    #             zs = np.linspace(-Ms / 2, Ms / 2 - 1, Ms) * max_xs / (Ms / 2 - 1)
+    #             max_ys = self.width / 2
+    #             ys = np.linspace(-Ns / 2, Ns / 2 - 1, Ns) * max_ys / (Ns / 2 - 1)
+    #
+    #             # 2D interpolation onto beam coordinates
+    #             f = interpolation.interp2d(zs, ys, self.shapeError, fill_value=0)
+    #             shapeError2 = f(zi_1d - self.dx / np.tan(total_alpha), yi_1d - self.dy)*1e-9
+    #
+    #         if self.orientation == 1:
+    #             shapeError2 = np.swapaxes(shapeError2, 0, 1)
+    #
+    #         elif self.orientation == 3:
+    #             shapeError2 = np.swapaxes(shapeError2, 0, 1)
+    #
+    #
+    #     # project beam angle onto grating axis
+    #     # Also take into account grating shift in dx (+dx corresponds to dz = -dx/alpha)
+    #
+    #     # grating coordinates (along z-axis)
+    #     z_g = np.linspace(-self.length / 2, self.length / 2, 1024)
+    #
+    #     # deviation from average angle of incidence at each point along the grating
+    #     # alphaBeamG = Util.interp_flip(z_g, zi_1d - self.dx / np.tan(total_alpha), alphaBeam)
+    #
+    #     # account for all contributions to alpha
+    #     alpha_total = self.alpha + self.delta + alphaBeam
+    #
+    #     z_g = zi_1d - self.dx / np.tan(total_alpha)
+    #
+    #     # calculate diffraction angle at every point on the grating
+    #     beta = np.arccos(np.cos(alpha_total) - beam.lambda0 * (self.n0 + self.n1 * z_g + self.n2 * z_g ** 2))
+    #
+    #     # calculate new source position
+    #     # self.f = beamz*(self.beta0/self.alpha)**2
+    #
+    #     # figure out distance to focus
+    #     D1 = self.n1 / self.n0**2
+    #     D0 = 1 / self.n0
+    #     grating_focal_length = 1 / (self.lambda0 * D1 / D0 ** 2 / np.sin(self.beta0) ** 2)
+    #     object_distance = beamz*(np.sin(self.beta0)/np.sin(self.alpha))**2
+    #     f2 = 1 / (1 / grating_focal_length - 1 / object_distance)
+    #     self.f = f2
+    #     if not self.suppress:
+    #         print('Calculated distance to focus: %.6f' % f2)
+    #
+    #     # calculate desired slope at each point of the grating
+    #     x1 = self.f * np.sin(self.beta0 - self.delta) - self.dx
+    #     z1 = self.f * np.cos(self.beta0 - self.delta)
+    #
+    #     # take into account angular grating change, and dx
+    #     x0 = 0.0
+    #
+    #     # calculate ideal slope to focus at f in the direction beta0
+    #     m = (x1 - x0) / (z1 - z_g)
+    #
+    #     # calculate slope error
+    #     slope_error = -np.tan(beta - np.arctan(m))
+    #     # slope_error = -np.tan(beta - self.beta0)
+    #
+    #     # plt.figure()
+    #     # plt.plot(z_g, slope_error)
+    #
+    #     # calculate phase contribution by integrating slope error. This is kind of equivalent to a height error but
+    #     # we don't need to double-count it.
+    #     # (do this with a polynomial fit up to 3rd order for now)
+    #     # put center of z_g at zero
+    #     # limit this to size of grating
+    #     mask = np.abs(z_g) <= self.length/2
+    #     p = np.polyfit(z_g[mask], slope_error[mask], 3)
+    #
+    #     # integrate slope error (eventually move integration to after change of coordinates)
+    #     p_int = np.polyint(p)
+    #
+    #     # --- high order coefficients
+    #     # change coordinate systems to new beam coordinates
+    #     # scaling between grating z-axis and new beam coordinates
+    #     scale = np.sin(self.beta0 - self.delta)
+    #     p_scaled = Util.poly_change_coords(p_int, scale) * np.sin(self.beta0 - self.delta)
+    #
+    #     # offset from center (along mirror z-axis)
+    #     offset = cz - self.dx / np.tan(total_alpha)
+    #
+    #     # scale the offset
+    #     offset_scaled = offset * scale
+    #
+    #     p_centered = Util.recenter_coeff(p_scaled, offset_scaled)
+    #
+    #     # high order phase
+    #     high_order = (2 * np.pi / beam.lambda0 * Util.polyval_high_order(p_centered, (zi-cz)*np.sin(self.beta0)))
+    #
+    #     # offset from center (along mirror z-axis)
+    #     offset = cz - self.dx / np.tan(total_alpha)
+    #
+    #     # change coordinate systems to get back into beam coordinates
+    #     # p_scaled = Util.poly_change_coords(p_int, scale) * np.sin(self.beta0 - self.delta)
+    #     #
+    #     # # scale the offset
+    #     # offset_scaled = offset * scale
+    #
+    #     # account for decentering
+    #     p_recentered = Util.recenter_coeff(p_int, offset)
+    #
+    #     # high order phase. Multiplied by sin(beta) because integration should actually happen in beam coordinates.
+    #     # high_order = (2 * np.pi / beam.lambda0 * Util.polyval_high_order(p_recentered, zi - cz))
+    #
+    #     # --- low order coefficients
+    #     # change coordinate systems to get proper low-order coefficients. Multiplied by sin(beta) because integration
+    #     # should actually happen in beam coordinates.
+    #     p_scaled = Util.poly_change_coords(p_int, scale) * np.sin(self.beta0 - self.delta)
+    #
+    #     # Add 2nd order phase to p_scaled
+    #     p_scaled[-3] += -1 / (2 * self.f)
+    #
+    #     # scale the offset
+    #     offset_scaled = offset * scale
+    #
+    #     # account for any decentering
+    #     p_centered = Util.recenter_coeff(p_scaled, offset_scaled)
+    #
+    #     # 2nd order phase (factoring out pi/lambda)
+    #     p2nd = 2 * p_centered[-3]
+    #     # print('z: %.2f' % (1/p2nd))
+    #
+    #     # 1st order phase (factoring out 2 pi/lambda)
+    #     # (only add any 1st order phase due to de-centering since the rest is already accounted for in delta_k).
+    #     p1st = p_centered[-2] - p_scaled[-2]
+    #     # print(p1st)
+    #
+    #     # figure out aperturing due to mirror's finite size
+    #     z_mask = (np.abs(zi - self.dx / np.tan(total_alpha)) < self.length / 2).astype(float)
+    #     y_mask = (np.abs(yi - self.dy) < self.width / 2).astype(float)
+    #
+    #     # 2D mirror aperture (1's and 0's)
+    #     mirror = z_mask * y_mask
+    #
+    #     # add shape error contribution to phase error
+    #     high_order += (-4*np.pi/beam.lambda0/np.sin(total_alpha) *
+    #                    np.sin((total_alpha+self.beta0-self.delta)/2)**2 * shapeError2)
+    #
+    #     # multiply beam by aperture and phase
+    #     beam.wave *= mirror * np.exp(1j * high_order)
+    #
+    #     # handle beam re-pointing depending on the orientation
+    #     if self.orientation == 0:
+    #         # take into account coordinate rescaling
+    #         beam.x -= beam.cx
+    #         beam.rescale_x(np.sin(self.beta0) / np.sin(self.alpha))
+    #         beam.cx *= np.sin(self.beta0) / np.sin(self.alpha)
+    #         beam.x += beam.cx
+    #
+    #         # add quadratic phase
+    #         # beam.zx = 1 / (1 / beam.zx + p2nd)
+    #         # beam.zx = 1 / p2nd
+    #         new_zx = 1 / p2nd
+    #         beam.change_z(new_zx=new_zx)
+    #
+    #         # take into account mirror reflection causing beam to invert
+    #         beam.x *= -1
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         beam.rotate_nominal(delta_azimuth=self.alpha + self.beta0)
+    #         delta_ax = -beam.ax + np.arcsin(delta_k[0] / np.cos(self.beta0)) + p1st
+    #         # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
+    #         delta_ay = np.arcsin(delta_k[1])
+    #         beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         # beam.ax = np.arcsin(delta_k[0] / np.cos(self.alpha)) + p1st
+    #         # beam.ay += np.arcsin(delta_k[1])
+    #
+    #         # adjust beam position due to mirror de-centering
+    #         delta_cx = 2 * self.dx * np.cos(self.alpha)
+    #         beam.cx = -beam.cx + delta_cx
+    #         beam.x = beam.x + delta_cx
+    #
+    #     elif self.orientation == 1:
+    #         # take into account coordinate rescaling
+    #         beam.y -= beam.cy
+    #         beam.rescale_y(np.sin(self.beta0) / np.sin(self.alpha))
+    #         beam.cy *= np.sin(self.beta0) / np.sin(self.alpha)
+    #         beam.y += beam.cy
+    #
+    #         # add quadratic phase
+    #         # beam.zy = 1 / (1 / beam.zy + p2nd)
+    #         # beam.zy = 1 / p2nd
+    #         new_zy = 1 / p2nd
+    #         beam.change_z(new_zy=new_zy)
+    #
+    #         # take into account mirror reflection causing beam to invert
+    #         beam.y *= -1
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         beam.rotate_nominal(delta_elevation=self.alpha + self.beta0)
+    #         delta_ay = -beam.ay + np.arcsin(delta_k[0] / np.cos(self.beta0)) + p1st
+    #         # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
+    #         delta_ax = -np.arcsin(delta_k[1])
+    #         beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         # beam.ax += -np.arcsin(delta_k[1])
+    #         # beam.ay = np.arcsin(delta_k[0] / np.cos(self.alpha)) + p1st
+    #
+    #         # adjust beam position due to mirror de-centering
+    #         delta_cy = 2 * self.dx * np.cos(self.alpha)
+    #         beam.cy = -beam.cy + delta_cy
+    #         beam.y = beam.y + delta_cy
+    #
+    #     elif self.orientation == 2:
+    #         # take into account coordinate rescaling
+    #         beam.x -= beam.cx
+    #         beam.rescale_x(np.sin(self.beta0) / np.sin(self.alpha))
+    #         beam.cx *= np.sin(self.beta0) / np.sin(self.alpha)
+    #         beam.x += beam.cx
+    #
+    #         # add quadratic phase
+    #         # beam.zx = 1 / (1 / beam.zx + p2nd)
+    #         # beam.zx = 1 / p2nd
+    #         new_zx = 1 / p2nd
+    #         beam.change_z(new_zx=new_zx)
+    #
+    #         # take into account mirror reflection causing beam to invert
+    #         beam.x *= -1
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         beam.rotate_nominal(delta_azimuth=-self.alpha - self.beta0)
+    #         delta_ax = -beam.ax - np.arcsin(delta_k[0] / np.cos(self.beta0)) - p1st
+    #         # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
+    #         delta_ay = np.arcsin(delta_k[1])
+    #         beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         # beam.ax = - np.arcsin(delta_k[0] / np.cos(self.alpha)) - p1st
+    #         # beam.ay += -np.arcsin(delta_k[1])
+    #
+    #         # adjust beam position due to mirror de-centering
+    #         delta_cx = -2 * self.dx * np.cos(self.alpha)
+    #         beam.cx = -beam.cx + delta_cx
+    #         beam.x = beam.x + delta_cx
+    #
+    #     elif self.orientation == 3:
+    #         # take into account coordinate rescaling
+    #         beam.y -= beam.cy
+    #         beam.rescale_y(np.sin(self.beta0) / np.sin(self.alpha))
+    #         beam.cy *= np.sin(self.beta0) / np.sin(self.alpha)
+    #         beam.y += beam.cy
+    #
+    #         # add quadratic phase
+    #         # beam.zy = 1 / (1 / beam.zy + p2nd)
+    #         # beam.zy = 1 / p2nd
+    #         new_zy = 1 / p2nd
+    #         beam.change_z(new_zy=new_zy)
+    #
+    #         # take into account mirror reflection causing beam to invert
+    #         beam.y *= -1
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         beam.rotate_nominal(delta_elevation=-self.alpha - self.beta0)
+    #         delta_ay = -beam.ay - np.arcsin(delta_k[0] / np.cos(self.beta0)) - p1st
+    #         # delta_ax = -2*beam.ax + np.arcsin(delta_k[0])
+    #         delta_ax = np.arcsin(delta_k[1])
+    #         beam.rotate_beam(delta_ax=delta_ax, delta_ay=delta_ay)
+    #
+    #         # adjust beam direction relative to properly aligned axis
+    #         beam.ax += np.arcsin(delta_k[1])
+    #         beam.ay = - np.arcsin(delta_k[0] / np.cos(self.alpha)) - p1st
+    #
+    #         # adjust beam position due to mirror de-centering
+    #         delta_cy = -2 * self.dx * np.cos(self.alpha)
+    #         beam.cy = -beam.cy + delta_cy
+    #         beam.y = beam.y + delta_cy
+    #
+    #     return
 
 
 class Collimator:
@@ -6757,8 +6759,10 @@ class CRL:
                 ys = np.linspace(-Ns / 2, Ns / 2 - 1, Ns) * max_ys / (Ns / 2 - 1)
 
                 # 2D interpolation onto beam coordinates
-                f = interpolation.interp2d(xs, ys, self.shapeError, fill_value=0)
-                shapeError2 = f(xi_1d - self.dx, yi_1d - self.dy)
+                # f = interpolation.interp2d(xs, ys, self.shapeError, fill_value=0)
+                # shapeError2 = f(xi_1d - self.dx, yi_1d - self.dy)
+                f = RectBivariateSpline(xs, ys, self.shapeError)
+                shapeError2 = np.reshape(f.ev(xi.flatten(), yi.flatten()), (beam.N, beam.M)) * 1e-9
 
         # CRL thickness (for now assuming perfect lenses but might add aberrations later)
         thickness = 2 * self.roc * (1 / 2 * ((xi - self.dx) ** 2 + (yi - self.dy) ** 2) / self.roc ** 2)
@@ -6929,8 +6933,10 @@ class CRL1D(CRL):
                 ys = np.linspace(-Ns / 2, Ns / 2 - 1, Ns) * max_ys / (Ns / 2 - 1)
 
                 # 2D interpolation onto beam coordinates
-                f = interpolation.interp2d(xs, ys, self.shapeError, fill_value=0)
-                shapeError2 = f(xi_1d - self.dx, yi_1d - self.dy)
+                # f = interpolation.interp2d(xs, ys, self.shapeError, fill_value=0)
+                # shapeError2 = f(xi_1d - self.dx, yi_1d - self.dy)
+                f = RectBivariateSpline(xs, ys, self.shapeError, fill_value=0)
+                shapeError2 = np.reshape(f.ev(xi.flatten(), yi.flatten()), (beam.N, beam.M)) * 1e-9
 
         if self.orientation == 0:
             beamx = xi
@@ -7292,9 +7298,11 @@ class PPM:
         x = beam.x[0,:] + x_shift
         y = beam.y[:,0] + y_shift
         # interpolating function from Scipy's interp2d. Extrapolation value is set to zero.
-        f = interpolation.interp2d(x * scaling_x, y * scaling_y, profile, fill_value=0)
-        # do the interpolation to get the profile we'll see on the PPM
-        profile_temp = f(self.x, self.y)
+        # f = interpolation.interp2d(x * scaling_x, y * scaling_y, profile, fill_value=0)
+        # # do the interpolation to get the profile we'll see on the PPM
+        # profile_temp = f(self.x, self.y)
+        f = RectBivariateSpline(x * scaling_x, y*scaling_y, profile.T)
+        profile_temp = f(self.x, self.y).T
 
         # points = np.zeros((np.size(beam.x),2))
         # points[:,0] = (beam.x.flatten() + x_shift)*scaling_x
@@ -7312,8 +7320,10 @@ class PPM:
 
         if self.calc_phase:
             phase = unwrap_phase(np.angle(beam.wave))
-            f_phase = interpolation.interp2d(x * scaling_x, y * scaling_y, phase, fill_value=0)
-            self.phase = f_phase(self.x, self.y)
+            # f_phase = interpolation.interp2d(x * scaling_x, y * scaling_y, phase, fill_value=0)
+            # self.phase = f_phase(self.x, self.y)
+            f_phase = RectBivariateSpline(x * scaling_x, y * scaling_y, phase.T)
+            self.phase = f_phase(self.x, self.y).T
 
             if not beam.focused_x:
                 # self.phase += np.pi / beam.lambda0 / beam.zx * (self.xx - beam.cx)**2
@@ -7563,12 +7573,14 @@ class PPM:
         x = beam.x[0, :]
         y = beam.y[:, 0]
         # interpolating function from Scipy's interp2d. Extrapolation value is set to zero.
-        f_amp = interpolation.interp2d(x, y, beam_amp, fill_value=0)
-        f_phase = interpolation.interp2d(x, y, beam_phase, fill_value=0)
+        # f_amp = interpolation.interp2d(x, y, beam_amp, fill_value=0)
+        # f_phase = interpolation.interp2d(x, y, beam_phase, fill_value=0)
+        f_amp = RectBivariateSpline(x, y, beam_amp.T)
+        f_phase = RectBivariateSpline(x, y, beam_phase.T)
 
         # do the interpolation to get the profile we'll see on the PPM
-        amp_interp = f_amp(self.x, self.y)
-        phase_interp = f_phase(self.x, self.y)
+        amp_interp = f_amp(self.x, self.y).T
+        phase_interp = f_phase(self.x, self.y).T
 
         # add linear phase (centered on beam)
         phase_interp += 2*np.pi/beam.lambda0 * (beam.ax * self.xx + beam.ay * self.yy)
