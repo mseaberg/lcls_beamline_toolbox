@@ -7301,8 +7301,9 @@ class PPM:
         # f = interpolation.interp2d(x * scaling_x, y * scaling_y, profile, fill_value=0)
         # # do the interpolation to get the profile we'll see on the PPM
         # profile_temp = f(self.x, self.y)
-        f = RectBivariateSpline(x * scaling_x, y*scaling_y, profile.T)
-        profile_temp = f(self.x, self.y).T
+        f = RGI((x * scaling_x, y*scaling_y), profile.T, bounds_error=False,fill_value=0)
+        ix, iy = np.meshgrid(self.x, self.y, indexing='ij', sparse=True)
+        profile_temp = f((ix, iy))
 
         # points = np.zeros((np.size(beam.x),2))
         # points[:,0] = (beam.x.flatten() + x_shift)*scaling_x
@@ -7322,8 +7323,11 @@ class PPM:
             phase = unwrap_phase(np.angle(beam.wave))
             # f_phase = interpolation.interp2d(x * scaling_x, y * scaling_y, phase, fill_value=0)
             # self.phase = f_phase(self.x, self.y)
-            f_phase = RectBivariateSpline(x * scaling_x, y * scaling_y, phase.T)
-            self.phase = f_phase(self.x, self.y).T
+            # f_phase = RectBivariateSpline(x * scaling_x, y * scaling_y, phase.T)
+            # self.phase = f_phase(self.x, self.y).T
+            f_phase = RGI((x * scaling_x, y * scaling_y), phase.T, bounds_error=False, fill_value=0)
+            self.phase = f_phase((ix, iy))
+            # self.phase = phase
 
             if not beam.focused_x:
                 # self.phase += np.pi / beam.lambda0 / beam.zx * (self.xx - beam.cx)**2
