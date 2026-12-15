@@ -143,7 +143,7 @@ class Beamline:
                 name = 'drift%d' % i
                 if isinstance(prev_device, Mono):
                     prev_device = prev_device.grating
-                print(device.name)
+                # print(device.name)
                 new_drift = Drift(name, upstream_component=prev_device,
                                         downstream_component=device)
                 new_drift.add_gate_valves(valve_list)

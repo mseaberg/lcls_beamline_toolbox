@@ -146,6 +146,7 @@ class Mirror:
         self.use_reflectivity = False
         self.material = 'B4C'
         self.suppress = True
+        self.is_in = True
 
         # set allowed kwargs
         allowed_arguments = ['length', 'width', 'alpha', 'z', 'orientation', 'shapeError',
@@ -1110,8 +1111,9 @@ class Mirror:
             Beam object to be reflected. Beam object is modified.
         :return: None
         """
-        for beam in beam_list:
-            self.reflect(beam)
+        if self.is_in:
+            for beam in beam_list:
+                self.reflect(beam)
         return beam_list
 
     def adjust_motor(self, motor_name, adjustment):
@@ -2028,13 +2030,14 @@ class Crystal(Mirror):
         :return: None
         """
         # if we're operating in zero order, just acts like a mirror
-        if self.order == 0:
-            for beam in beam_list:
-                self.reflect(beam)
-        # if we're in first order, calculate diffraction
-        elif self.order == 1:
-            for beam in beam_list:
-                self.diffract(beam)
+        if self.is_in:
+            if self.order == 0:
+                for beam in beam_list:
+                    self.reflect(beam)
+            # if we're in first order, calculate diffraction
+            elif self.order == 1:
+                for beam in beam_list:
+                    self.diffract(beam)
 
         return beam_list
 
@@ -5033,9 +5036,10 @@ class Grating(Mirror):
         # elif self.order == 1:
         #     self.diffract(beam)
 
-        for beam in beam_list:
-            self.trace_surface(beam)
-            beam.beam_prop(-self.length / 2 * 1.1)
+        if self.is_in:
+            for beam in beam_list:
+                self.trace_surface(beam)
+                beam.beam_prop(-self.length / 2 * 1.1)
         return beam_list
 
     def trace_surface(self, beam):
@@ -7084,6 +7088,7 @@ class PPM:
         self.z_intersect = []
         self.correction = []
         self.suppress = True
+        self.is_in = False
 
         # set allowed kwargs
         allowed_arguments = ['N', 'dx', 'FOV', 'aspect_ratio', 'z', 'blur', 'view_angle_x',
@@ -7394,7 +7399,11 @@ class PPM:
                 self.calc_profile(num, beam)
         else:
             self.reinitialize()
-        return beam_list
+
+        if self.is_in:
+            return []
+        else:
+            return beam_list
 
     def retrieve_wavefront(self, wfs):
         """
@@ -9770,3 +9779,176 @@ class Attenuator:
         for beam in beam_list:
             beam.wave *= self.transmission
         return beam_list
+
+class TransmissionGrating:
+    """
+    Class to represent transmission gratings, while only tracking a single order (multiple orders simultaneously can
+    be handled with "brute force" - modeling the complex-valued transmission directly).
+
+    Attributes
+    ----------
+    name: str
+        Name of the device (e.g. G1)
+    xwidth: float
+        Horizontal width beyond which the grating absorbs all photons. (meters)
+    ywidth: float
+        Vertical width beyond which the grating absorbs all photons. (meters)
+    E0: float or None
+        reference photon energy used to define pi phase shift depth if depth is None
+    material: str
+        Lens material. Currently only Be is implemented but may add CVD diamond in the future.
+        Looks up downloaded data from CXRO.
+    pitch: float
+        Grating period (m)
+    depth: float
+        Groove depth (m)
+    dx: float
+        Grating de-centering along beam's x-axis.
+    dy: float
+        Grating de-centering along beam's y-axis.
+    z: float
+        z location of grating along beamline.
+    energy: (N,) ndarray
+        List of photon energies from CXRO file (eV).
+    delta: (N,) ndarray
+        Real part of index of refraction. n = 1 - delta + 1j * beta
+    beta: (N,) ndarray
+        Imaginary part of index of refraction. n = 1 - delta + 1j * beta
+    orientation: int
+            Whether or not this is a horizontally deflecting or vertically deflecting
+            grating (0 for horizontal, 1 for vertical).
+    """
+    def __init__(self, name, material='CVD', pitch=1e-6, depth=None, E0=None, phase_shift=np.pi, order=1, dx=0, dy=0, z=0, orientation=0,
+                 xwidth=2e-3, ywidth=2e-3, suppress=True):
+        self.name = name
+        self.material = material
+        self.pitch = pitch
+        self.depth = depth
+        self.E0 = E0
+        self.lambda0 = 1239.8/self.E0*1e-9
+        self.phase_shift = phase_shift
+        self.order = order
+        self.dx = dx
+        self.dy = dy
+        self.z = z
+        self.orientation = orientation
+        self.xwidth = xwidth
+        self.ywidth = ywidth
+        self.xhat = None
+        self.yhat = None
+        self.zhat = None
+        self.suppress = suppress
+        self.is_in = False
+
+        # get file name of CXRO data
+        filename = os.path.join(os.path.dirname(__file__), 'cxro_data/%s.csv' % self.material)
+
+        # load in CXRO data
+        cxro_data = np.genfromtxt(filename, delimiter=',')
+        self.energy = cxro_data[:, 0]
+        self.delta = cxro_data[:, 1]
+        self.beta = cxro_data[:, 2]
+
+        # if these arguments are given then override default roc or even roc argument
+        if self.E0 is not None:
+            # interpolate to find index of refraction at beam's energy
+            delta = np.interp(self.E0, self.energy, self.delta)
+            # calculate radius of curvature based on f and delta
+            self.depth = self.lambda0*self.phase_shift/(2*np.pi*delta)
+
+            # calculate nominal diffraction angle for reference energy
+            self.beta0 = np.arcsin(self.order * self.lambda0/self.pitch)
+        else:
+            self.beta0 = 0.0
+        # assume nominal incidence angle is 0 (measured from normal)
+        self.alpha = 0.0
+
+    def reset(self):
+        pass
+
+    def propagate(self, beam_list):
+        """
+        Method to propagate beam through grating. Calls multiply.
+        :param beam: Beam
+            Beam object to propagate through grating. Beam is modified by this method.
+        :return: None
+        """
+        if self.is_in:
+            for beam in beam_list:
+                self.multiply(beam)
+        return beam_list
+
+    def multiply(self, beam):
+
+        # calculate diffraction angle at beam center
+        beta0 = np.arcsin(self.order * beam.lambda0/self.pitch)
+
+        # calculate diffraction efficiency
+        delta = np.interp(beam.photonEnergy, self.energy, self.delta)
+        phase_shift = 2 * np.pi / beam.lambda0 * delta * self.depth
+        if self.order==0:
+            efficiency = np.cos(phase_shift/2)**2
+        elif np.mod(self.order,2)==0:
+            efficiency = 0
+        else:
+            efficiency = (2/np.pi*np.sin(phase_shift/2)/self.order)**2
+
+        # calculate incidence angle
+
+        if self.orientation==0:
+            # calculate beam "rays" in beam local coordinates
+            # rays_x = beam.x/beam.zx
+            # # tangential unit vector
+            # t_hat = beam.xhat
+            #
+            # # project beam x-axis into grating xz-plane
+            # xplane = beam.xhat - np.dot(beam.xhat,self.yhat)*self.yhat
+            # c = np.cross(beam.xhat, self.xhat)
+            # sign = np.sign(np.dot(c,self.yhat))
+            # alpha0 = np.arcsin(np.sqrt(np.sum(np.abs(c)**2)))*sign
+            grating_vec = 2*np.pi/self.pitch * self.order * self.xhat
+            # beam.wavex *= np.sqrt(efficiency)
+        elif self.orientation==1:
+            # calculate beam "rays" in beam local coordinates
+            # rays_x = beam.y/beam.zy
+            # # tangential unit vector
+            # t_hat = beam.yhat
+            grating_vec = 2*np.pi/self.pitch * self.order * self.yhat
+            # beam.wavey *= np.sqrt(efficiency)
+
+        beam.wave *= np.sqrt(efficiency)
+
+        k_i_parallel = beam.zhat - np.dot(beam.zhat, self.zhat) * self.zhat
+        k_f_parallel = k_i_parallel + beam.lambda0/2/np.pi * grating_vec
+        k_f_perp = np.sqrt(1-np.dot(k_f_parallel, k_f_parallel)) * self.zhat
+        k_f = k_f_parallel + k_f_perp
+
+        if self.orientation==0:
+            beam.rotate_nominal(delta_azimuth=self.beta0)
+        elif self.orientation==1:
+            beam.rotate_nominal(delta_elevation=self.beta0)
+
+        delta_k = k_f - beam.zhat
+
+        # have checked the following with a diagram and it is correct
+        delta_ax = np.arcsin(np.sqrt(delta_k[0] ** 2 + delta_k[2] ** 2))
+        # delta_ax = np.arcsin(delta_k[0]/np.cos(self.beta0))
+        x_sign = np.sign(np.dot(np.cross(beam.zhat, k_f), beam.yhat))
+        delta_ay = -np.arcsin(np.sqrt(delta_k[1] ** 2 + delta_k[2] ** 2))
+        y_sign = np.sign(-np.dot(np.cross(beam.zhat, k_f), beam.xhat))
+        beam.rotate_beam(delta_ax=x_sign * np.abs(delta_ax), delta_ay=y_sign * np.abs(delta_ay))
+
+        return True
+
+    def get_pos(self):
+        pos_vec = np.zeros((3))
+        pos_vec[0] = self.global_x
+        pos_vec[1] = self.global_y
+        pos_vec[2] = self.z
+
+        return pos_vec
+
+    def set_pos(self, pos):
+        self.global_x = pos[0]
+        self.global_y = pos[1]
+        self.z = pos[2]
