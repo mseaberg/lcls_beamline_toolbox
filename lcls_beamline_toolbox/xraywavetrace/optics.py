@@ -4536,7 +4536,7 @@ class CurvedMirror(Mirror):
                 # 2D interpolation onto beam coordinates
                 # f = interpolation.interp2d(zs, ys, self.shapeError, fill_value=0)
                 f = RGI((zs,ys),self.shapeError.T,method='linear',bounds_error=False, fill_value=0)
-                shapeError2 = f((zi_1d - self.dx / np.tan(self.total_alpha), yi_1d - self.dy))
+                shapeError2 = f((zi_1d - self.dx / np.tan(self.total_alpha), yi_1d - self.dy)).T
 
         # figure out aperturing due to mirror's finite size
         z_mask = (np.abs(zi - self.dx / np.tan(self.total_alpha)) < self.length / 2).astype(float)
@@ -7151,6 +7151,30 @@ class PPM:
 
         return pos_vec
 
+    def reinitialize(self):
+        # initialize some attributes
+        self.profile = np.zeros((self.N, self.N))
+        self.phase = np.zeros((self.N, self.N), dtype=complex)
+        self.zx = 0
+        self.zy = 0
+        self.cx_beam = 0
+        self.cy_beam = 0
+        self.x_lineout = np.zeros(self.M)
+        self.y_lineout = np.zeros(self.N)
+        self.fit_x = np.zeros(self.M)
+        self.fit_y = np.zeros(self.N)
+        self.amp_x = 0
+        self.amp_y = 0
+        self.cx = 0
+        self.cy = 0
+        self.wx = 0
+        self.wy = 0
+        self.xbin = 1
+        self.lambda0 = 0.0
+        self.centroid_is_valid = 0
+        self.wavefront_is_valid = 0
+        self.group_delay = 0
+
     def set_pos(self, pos):
         self.global_x = pos[0]
         self.global_y = pos[1]
@@ -7301,9 +7325,9 @@ class PPM:
         # f = interpolation.interp2d(x * scaling_x, y * scaling_y, profile, fill_value=0)
         # # do the interpolation to get the profile we'll see on the PPM
         # profile_temp = f(self.x, self.y)
-        f = RGI((x * scaling_x, y*scaling_y), profile.T, bounds_error=False,fill_value=0)
+        f = RGI((x * scaling_x, y*scaling_y), profile.T, bounds_error=False,fill_value=0,method='linear')
         ix, iy = np.meshgrid(self.x, self.y, indexing='ij', sparse=True)
-        profile_temp = f((ix, iy))
+        profile_temp = f((ix, iy)).T
 
         # points = np.zeros((np.size(beam.x),2))
         # points[:,0] = (beam.x.flatten() + x_shift)*scaling_x
@@ -7326,7 +7350,7 @@ class PPM:
             # f_phase = RectBivariateSpline(x * scaling_x, y * scaling_y, phase.T)
             # self.phase = f_phase(self.x, self.y).T
             f_phase = RGI((x * scaling_x, y * scaling_y), phase.T, bounds_error=False, fill_value=0)
-            self.phase = f_phase((ix, iy))
+            self.phase = f_phase((ix, iy)).T
             # self.phase = phase
 
             if not beam.focused_x:
@@ -7364,8 +7388,12 @@ class PPM:
             Beam object for viewing at PPM location. The Beam object is not modified by this method.
         :return: None
         """
-        for num, beam in enumerate(beam_list):
-            self.calc_profile(num, beam)
+        # check if there are any beams
+        if beam_list:
+            for num, beam in enumerate(beam_list):
+                self.calc_profile(num, beam)
+        else:
+            self.reinitialize()
         return beam_list
 
     def retrieve_wavefront(self, wfs):
@@ -9719,4 +9747,26 @@ class PhasePlate:
         if self.platePhase is not None:
             for num, beam in enumerate(beam_list):
                 self.multiply(num, beam)
+        return beam_list
+
+class Attenuator:
+    """
+    Bare-bones class that will serve as placeholder until a full implementation is written
+    """
+    def __init__(self, name, **kwargs):
+        self.name = name
+        self.z = None
+        self.transmission = 1
+
+        # set allowed kwargs
+        allowed_arguments = ['z','transmission']
+        # update attributes based on kwargs
+        for key, value in kwargs.items():
+            if key in allowed_arguments:
+                setattr(self, key, value)
+
+    def propagate(self, beam_list):
+
+        for beam in beam_list:
+            beam.wave *= self.transmission
         return beam_list

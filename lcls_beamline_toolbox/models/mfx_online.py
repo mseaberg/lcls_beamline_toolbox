@@ -4,12 +4,25 @@ import lcls_beamline_toolbox.xraywavetrace.optics as optics
 import lcls_beamline_toolbox.xraywavetrace.beamline2d as beamline
 import lcls_beamline_toolbox.xraywavetrace.motion as motion
 import lcls_beamline_toolbox.utility.util as util
+import happi
+from lcls_beamline_toolbox.models import happi_interpreter
 
 class MFX:
-    def __init__(self, E0, N=512, ax=0, ay=0, multi_beam=True):
+    def __init__(self, E0, N=512, ax=0, ay=0, multi_beam=True, path_to_client=None):
 
         self.E0 = E0
         # parameter dictionary. z_source is in LCLS coordinates (20 meters upstream of undulator exit)
+
+        if not path_to_client:
+            self.client = happi.Client(path='/Users/seaberg/Python/device_config/db.json')
+
+        self.interpreter = happi_interpreter.DeviceLoader(self.client)
+
+        # find L5 devices
+        happi_list = self.client.search_regex(input_branches='.*L5.*')
+        # sort L5 devices
+        self.happi_list = sorted(happi_list, key=lambda item: item['z'])
+
 
         cx = ax*(100-26)
         cy = ay*(100-26)
@@ -112,7 +125,26 @@ class MFX:
 
     def define_beamline(self, tfs_config=0, multi_beam=True):
 
-        # FEE devices
+
+        # load L5 devices
+        device_list = []
+
+        for item in self.happi_list:
+            new_device = self.interpreter.define_sim_device(item['name'],line='L5')
+            if new_device:
+                # device_list.append(self.interpreter.define_sim_device(item['name']))
+                device_list += new_device
+            # else:
+            #     print(f'did not find {item['name']}')
+
+        for device in device_list:
+            print(f"{device.name}: {type(device).__name__}")
+
+        print('done with list\n')
+        TV1L0 = optics.GateValve('TV1L0',z=693.579)
+        # RTDSL0 (3 actuators)
+
+
         im2l0 = optics.PPM('IM2L0',z=735.99,FOV=5e-3,N=256)
         mr1l0 = optics.FlatMirror('MR1L0', z=740,alpha=2.1e-3,length=1,suppress=True)
         im3l0 = optics.PPM('IM3L0',z=746,FOV=5.632e-3,N=256)
